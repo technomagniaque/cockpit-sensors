@@ -9,6 +9,10 @@
 import cockpit from "cockpit";
 
 import type { SensorChipGroup, SensorData } from "./sensors";
+import { errorMessage, sourceReading } from "./sources";
+import type { SourceReading } from "./sources";
+
+const _ = cockpit.gettext;
 
 // the fields we ask nvidia-smi for, in the order of its CSV columns
 const FIELDS = ["index", "pci.bus_id", "name", "temperature.gpu", "fan.speed", "power.draw", "power.limit"];
@@ -72,15 +76,17 @@ export const parseNvidiaSmi = (output: string): SensorData => {
 };
 
 /*
- * Read the NVIDIA GPUs; resolves to {} when nvidia-smi is missing or fails
- * (no NVIDIA driver, no GPU), and to null when nvidia-smi is not installed,
- * so that the caller can stop asking.
+ * Read the NVIDIA GPUs; gives the reason when nvidia-smi fails (no NVIDIA
+ * driver, a driver/library version mismatch, ...), and null when nvidia-smi
+ * is not installed, so that the caller can stop asking.
  */
-export const readNvidiaGpus = async (): Promise<SensorData | null> => {
+export const readNvidiaGpus = async (): Promise<SourceReading | null> => {
     try {
-        return parseNvidiaSmi(await cockpit.spawn(NVIDIA_SMI_COMMAND, { err: "message" }));
+        return sourceReading(parseNvidiaSmi(await cockpit.spawn(NVIDIA_SMI_COMMAND, { err: "message" })));
     } catch (err) {
         const { problem, message } = err as { problem?: string, message?: string };
-        return problem === "not-found" || message === "not-found" ? null : {};
+        if (problem === "not-found" || message === "not-found")
+            return null;
+        return sourceReading({}, [{ source: _("NVIDIA GPUs"), reason: errorMessage(err) }]);
     }
 };

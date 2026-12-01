@@ -28,6 +28,7 @@ import { PenIcon } from "@patternfly/react-icons/dist/esm/icons/pen-icon.js";
 import { SearchIcon } from "@patternfly/react-icons/dist/esm/icons/search-icon.js";
 import { ThermometerHalfIcon } from "@patternfly/react-icons/dist/esm/icons/thermometer-half-icon.js";
 import cockpit from "cockpit";
+import { dequal } from "dequal";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { enableHistory, getHistoryStatus, needsCockpitPcp, pcpPackages } from "./history";
@@ -36,6 +37,9 @@ import { readCpufreq } from "./cpufreq";
 import { readDisks } from "./disks";
 import { isNvidiaChip, readNvidiaGpus } from "./nvidia";
 import { readPowercap } from "./powercap";
+import { SourceIssues } from "./SourceIssues";
+import { sourceReading } from "./sources";
+import type { SourceIssue, SourceReading } from "./sources";
 import { page_status } from "notifications";
 
 import { Overview } from "./Overview";
@@ -185,6 +189,8 @@ const Application = () => {
 
     const [activeTabKey, setActiveTabKey] = useState<string>(OVERVIEW_TAB);
     const [sensorData, setSensorData] = useState<SensorData>({});
+    // why the sources that lm-sensors misses gave nothing, or not everything
+    const [sourceIssues, setSourceIssues] = useState<SourceIssue[]>([]);
     const [loaded, setLoaded] = useState<boolean>(false);
     const [trends] = useState(() => new TrendRecorder());
     const [statuses] = useState(() => new StatusTracker());
@@ -214,22 +220,22 @@ const Application = () => {
     const nvidiaSmi = useRef<boolean>(true);
 
     // the NVIDIA GPUs, which lm-sensors does not see on the proprietary driver
-    const readGpus = async (): Promise<SensorData> => {
+    const readGpus = async (): Promise<SourceReading> => {
         if (!nvidiaSmi.current)
-            return {};
+            return sourceReading();
         const gpus = await readNvidiaGpus();
         if (gpus === null) {
             nvidiaSmi.current = false;
-            return {};
+            return sourceReading();
         }
         return gpus;
     };
 
-    // add the chips that lm-sensors does not see: NVIDIA GPUs, CPU power (RAPL),
-    // CPU frequencies and the drives read with smartctl
-    const withExtraChips = async (data: SensorData): Promise<SensorData> => {
-        const [gpus, power, frequencies] = await Promise.all([readGpus(), readPowercap(), readCpufreq()]);
-        return { ...data, ...gpus, ...power, ...frequencies, ...readDisks() };
+    // the chips that lm-sensors does not see: NVIDIA GPUs, CPU power (RAPL),
+    // CPU frequencies and the drives read with smartctl; none of these rejects
+    const readExtraChips = async (): Promise<SourceReading> => {
+        const readings = [...await Promise.all([readGpus(), readPowercap(), readCpufreq()]), readDisks()];
+        return sourceReading(Object.assign({}, ...readings.map(r => r.data)), readings.flatMap(r => r.issues));
     };
 
     const showPollingError = (msg: string) => {
@@ -239,15 +245,17 @@ const Application = () => {
         setAlert({ msg, variant: "warning", fromPolling: true });
     };
 
-    const receiveData = (data: SensorData) => {
+    const receiveData = (data: SensorData, extra: SourceReading) => {
         if (lastError.current !== null) {
             lastError.current = null;
             setAlert(prev => prev?.fromPolling ? null : prev);
         }
-        trends.record(data);
-        statuses.update(data);
+        const all = { ...data, ...extra.data };
+        trends.record(all);
+        statuses.update(all);
         lastRead.current = Date.now();
-        setSensorData(data);
+        setSensorData(all);
+        setSourceIssues(prev => dequal(prev, extra.issues) ? prev : extra.issues);
         setLoaded(true);
     };
 
@@ -256,12 +264,14 @@ const Application = () => {
             return;
         reading.current = true;
         const json = jsonSupported.current;
+        // read the other sources while `sensors` runs, rather than after it
+        const extra = readExtraChips();
 
         cockpit
                 .spawn(["sensors", json ? "-j" : "-u"], { err: "message", superuser: "try" })
                 .then((output: string) => {
                     if (!json)
-                        return withExtraChips(parseSensorsRaw(output)).then(receiveData);
+                        return extra.then(chips => receiveData(parseSensorsRaw(output), chips));
                     let data: SensorData;
                     try {
                         data = JSON.parse(output);
@@ -270,7 +280,7 @@ const Application = () => {
                         jsonSupported.current = false;
                         return;
                     }
-                    return withExtraChips(data).then(receiveData);
+                    return extra.then(chips => receiveData(data, chips));
                 })
                 .catch((err: { message: string, problem?: string }) => {
                     if (err.problem === "not-found" || err.message === "not-found") {
@@ -282,14 +292,14 @@ const Application = () => {
                         return;
                     }
                     if (isNoSensorsError(err.message))
-                        return withExtraChips({}).then(receiveData);
+                        return extra.then(chips => receiveData({}, chips));
                     if (json && err.message.includes("invalid option")) {
                         jsonSupported.current = false;
                         return;
                     }
                     showPollingError(err.message);
                 })
-                .finally(() => { reading.current = false });
+                .finally(() => extra.finally(() => { reading.current = false }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
@@ -531,6 +541,8 @@ const Application = () => {
                 </EmptyStateFooter>
             </EmptyState>
         );
+        if (sourceIssues.length > 0)
+            body = <>{body}<SourceIssues issues={sourceIssues} /></>;
     } else if (loaded) {
         body = (
             <Tabs mountOnEnter unmountOnExit activeKey={activeTab} onSelect={(_event, eventKey) => setActiveTabKey(String(eventKey))}>
@@ -538,6 +550,7 @@ const Application = () => {
                     <Tab key={OVERVIEW_TAB} eventKey={OVERVIEW_TAB} title={<TabTitleText>{_("Overview")}</TabTitleText>}>
                         <div className="sensors-tab-body">
                             <Overview sensorData={sensorData} chipNames={chipNames} onSelect={setActiveTabKey} />
+                            <SourceIssues issues={sourceIssues} />
                         </div>
                     </Tab>,
                     ...visibleChips.map(([chipName, chipData]) => chipTab(chipName, chipData)),

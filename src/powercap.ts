@@ -12,6 +12,10 @@
 import cockpit from "cockpit";
 
 import type { SensorChipGroup, SensorData } from "./sensors";
+import { errorMessage, sourceReading } from "./sources";
+import type { SourceIssue, SourceReading } from "./sources";
+
+const _ = cockpit.gettext;
 
 // chip name of the RAPL zones; chipDisplayName() names it after "powercap"
 export const POWERCAP_CHIP = "powercap-rapl";
@@ -19,19 +23,35 @@ export const POWERCAP_CHIP = "powercap-rapl";
 export const isPowercapChip = (chipName: string): boolean => chipName === POWERCAP_CHIP;
 
 /*
- * One line per RAPL zone: id, name, energy counter and its range, in µJ.
- * energy_uj is only readable by root since Linux 5.10, hence superuser.
- * The MMIO zones (intel-rapl-mmio:*) repeat the package zone of the MSR
- * interface on recent Intel CPUs, so they are left out.
+ * One line per RAPL zone: id, name, energy counter and its range, in µJ;
+ * "<id>\t\tunreadable" for a zone whose counter cannot be read, and "none"
+ * without any RAPL zone (e.g. in most virtual machines). energy_uj is only
+ * readable by root since Linux 5.10 (CVE-2020-8694, the PLATYPUS attack),
+ * hence superuser. The MMIO zones (intel-rapl-mmio:*) repeat the package zone
+ * of the MSR interface on recent Intel CPUs, so they are left out. Only shell
+ * builtins run in the loop, so that reading the power every second starts a
+ * single process. SYSFS is only set by the tests.
  */
 export const POWERCAP_SCRIPT = String.raw`
+sys=/sys
+[ -z "$SYSFS" ] || sys=$SYSFS
 found=
-for zone in /sys/class/powercap/intel-rapl:* /sys/class/powercap/amd-rapl:*; do
-    [ -e "$zone" ] || continue
+cd "$sys/class/powercap" 2>/dev/null || { echo none; exit 0; }
+for id in intel-rapl:* amd-rapl:*; do
+    [ -e "$id" ] || continue
     found=1
-    [ -r "$zone/energy_uj" ] || continue
-    printf '%s\t%s\t%s\t%s\n' "$(basename "$zone")" "$(cat "$zone/name")" "$(cat "$zone/energy_uj")" \
-        "$(cat "$zone/max_energy_range_uj" 2>/dev/null)"
+    zone=$id
+    energy=
+    [ -r "$zone/energy_uj" ] && read -r energy < "$zone/energy_uj"
+    if [ -z "$energy" ]; then
+        printf '%s\t\tunreadable\n' "$id"
+        continue
+    fi
+    name=
+    read -r name < "$zone/name"
+    range=
+    [ -r "$zone/max_energy_range_uj" ] && read -r range < "$zone/max_energy_range_uj"
+    printf '%s\t%s\t%s\t%s\n' "$id" "$name" "$energy" "$range"
 done
 [ -n "$found" ] || echo none
 exit 0
@@ -40,6 +60,7 @@ exit 0
 export type RaplZone = { id: string; name: string; energy: number; range?: number | undefined };
 export type RaplSample = { energy: number; time: number };
 
+// the readable zones in the output of POWERCAP_SCRIPT
 export const parsePowercap = (output: string): RaplZone[] =>
     output.split("\n").flatMap(line => {
         const [id, name, energy, range] = line.split("\t");
@@ -48,6 +69,13 @@ export const parsePowercap = (output: string): RaplZone[] =>
             return [];
         const max = Number(range);
         return [{ id, name, energy: value, range: range?.trim() && Number.isFinite(max) && max > 0 ? max : undefined }];
+    });
+
+// the ids of the zones whose counter could not be read, in the output of POWERCAP_SCRIPT
+export const unreadableZones = (output: string): string[] =>
+    output.split("\n").flatMap(line => {
+        const [id, name, marker] = line.split("\t");
+        return id && name === "" && marker === "unreadable" ? [id] : [];
     });
 
 // watts between two readings of a zone's counter, which wraps around at its range
@@ -102,33 +130,50 @@ export const powercapChip = (zones: RaplZone[], time: number, previous: Map<stri
     return data;
 };
 
+const source = (): string => _("CPU power (RAPL)");
+
+// the reasons why some or all of the zones in the output of POWERCAP_SCRIPT give no power
+export const powercapIssues = (output: string): SourceIssue[] => {
+    if (output.trim() === "none")
+        return [{ source: source(), reason: _("The kernel exports no RAPL energy counter (usual in a virtual machine).") }];
+    const unreadable = unreadableZones(output);
+    if (unreadable.length === 0)
+        return [];
+    return [{
+        source: source(),
+        reason: cockpit.format(_("Administrative access is needed: the RAPL energy counters ($0) are only readable by root since Linux 5.10."),
+                               unreadable.join(", ")),
+    }];
+};
+
 // the previous reading of each zone, to compute the power from
 const lastSamples = new Map<string, RaplSample>();
-// whether this machine has RAPL zones; stop asking once it is known to have none
-let available = true;
+// the reason why this machine has no RAPL zone, once known; stop asking then
+let unavailable: SourceIssue[] | null = null;
 
 /*
- * Read the CPU power; resolves to {} on the first reading, which only
- * starts the counters, and on machines without RAPL.
+ * Read the CPU power; gives no chip on the first reading, which only starts
+ * the counters, and the reasons for the zones that could not be read.
  */
-export const readPowercap = async (): Promise<SensorData> => {
-    if (!available)
-        return {};
+export const readPowercap = async (): Promise<SourceReading> => {
+    if (unavailable)
+        return sourceReading({}, unavailable);
     try {
-        const output = await cockpit.spawn(["sh", "-c", POWERCAP_SCRIPT], { err: "ignore", superuser: "try" });
+        const output = await cockpit.spawn(["sh", "-c", POWERCAP_SCRIPT], { err: "message", superuser: "try" });
         const time = Date.now();
+        const issues = powercapIssues(output);
         // no RAPL zone at all (as opposed to zones we may not read without administrative access)
         if (output.trim() === "none") {
-            available = false;
-            return {};
+            unavailable = issues;
+            return sourceReading({}, issues);
         }
         const zones = parsePowercap(output);
         const data = powercapChip(zones, time, lastSamples);
         lastSamples.clear();
         for (const zone of zones)
             lastSamples.set(zone.id, { energy: zone.energy, time });
-        return data;
-    } catch {
-        return {};
+        return sourceReading(data, issues);
+    } catch (err) {
+        return sourceReading({}, [{ source: source(), reason: errorMessage(err) }]);
     }
 };

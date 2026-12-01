@@ -162,3 +162,18 @@
     list-style: none;
     font-size: var(--pf-t--global--font--size--sm);
 }
+
+.sensors-source-issues {
+    margin-block-start: var(--pf-t--global--spacer--md);
+    color: var(--pf-t--global--text--color--subtle);
+    font-size: var(--pf-t--global--font--size--sm);
+
+    ul {
+        padding: 0;
+        list-style: none;
+    }
+}
+
+.sensors-source-issues-source {
+    font-weight: var(--pf-t--global--font--weight--body--bold);
+}

@@ -18,6 +18,10 @@
 import cockpit from "cockpit";
 
 import type { SensorChipGroup, SensorData } from "./sensors";
+import { errorMessage, sourceReading } from "./sources";
+import type { SourceIssue, SourceReading } from "./sources";
+
+const _ = cockpit.gettext;
 
 export const DISK_INTERVAL = 60 * 1000;
 
@@ -26,38 +30,75 @@ export const SMART_CHIP_PREFIX = "smart-";
 
 export const isSmartChip = (chipName: string): boolean => chipName.startsWith(SMART_CHIP_PREFIX);
 
-// separates the drives in the output of DISKS_SCRIPT
+// starts each record of the output of DISKS_SCRIPT
 const RECORD = "\x1e";
 
 /*
- * For each drive that smartctl finds and that has no hwmon sensor: a line
- * RECORD<device>\t<type>, then smartctl's JSON for it. smartctl's exit
- * status is a bit mask that is not 0 for many harmless conditions (a drive
- * in standby, an old error in its log), so it is ignored.
+ * One record per line RECORD<kind>, then its fields after tabs:
+ *  - "drive\t<device>\t<type>" for each drive that smartctl finds and that
+ *    has no hwmon sensor, followed by smartctl's JSON for it; smartctl's exit
+ *    status is a bit mask that is not 0 for many harmless conditions (a drive
+ *    in standby, an old error in its log), so it is ignored here and the
+ *    reasons are read from its JSON instead
+ *  - "nosmartctl\t<device>" for each drive without hwmon sensor when smartctl
+ *    is not installed (removable and QEMU drives aside, which have none)
+ *  - "scanfailed", followed by the output of `smartctl --scan`
+ *
+ * `smartctl --scan` names every /dev/sd* drive "scsi", before it tells SATA
+ * drives apart; "-d scsi" would read SATA drives with SCSI commands, without
+ * their ATA attributes and without the standby check of -n. "-d auto" tells
+ * them apart with an INQUIRY, which does not spin a drive up, before
+ * smartctl checks the power mode. SYSFS is only set by the tests.
  */
 export const DISKS_SCRIPT = String.raw`
-command -v smartctl >/dev/null || exit 0
-smartctl --scan 2>/dev/null | while read -r dev opt type rest; do
-    [ "$opt" = "-d" ] || type=auto
-    name=$(basename "$dev")
-    covered=
-    for hwmon in /sys/class/block/$name/device/hwmon/hwmon* /sys/class/nvme/$name/hwmon* /sys/class/nvme/$name/device/hwmon/hwmon*; do
-        [ -e "$hwmon" ] && covered=1
+sys=/sys
+[ -z "$SYSFS" ] || sys=$SYSFS
+covered() {
+    for hwmon in "$@"; do
+        [ -e "$hwmon" ] && return 0
     done
-    [ -n "$covered" ] && continue
-    printf '\036%s\t%s\n' "$dev" "$type"
-    smartctl -n standby -i -A -j -d "$type" "$dev" 2>/dev/null
+    return 1
+}
+if ! command -v smartctl >/dev/null 2>&1; then
+    cd "$sys/block" || exit 0
+    for block in sd* nvme*; do
+        [ -e "$block" ] || continue
+        covered "$block"/device/hwmon* "$block"/device/device/hwmon/hwmon* && continue
+        removable=0
+        [ -r "$block/removable" ] && read -r removable < "$block/removable"
+        vendor=
+        [ -r "$block/device/vendor" ] && read -r vendor < "$block/device/vendor"
+        [ "$removable" = 1 ] || [ "$vendor" = QEMU ] && continue
+        printf '\036nosmartctl\t/dev/%s\n' "$block"
+    done
+    exit 0
+fi
+if ! scan=$(smartctl --scan 2>&1); then
+    printf '\036scanfailed\n%s\n' "$scan"
+    exit 0
+fi
+printf '%s\n' "$scan" | while read -r dev opt type rest; do
+    case $dev in /dev/*) ;; *) continue ;; esac
+    [ "$opt" = "-d" ] || type=auto
+    [ "$type" = scsi ] && type=auto
+    name=$(basename "$dev")
+    covered "$sys/class/block/$name"/device/hwmon/hwmon* "$sys/class/nvme/$name"/hwmon* \
+        "$sys/class/nvme/$name"/device/hwmon/hwmon* && continue
+    printf '\036drive\t%s\t%s\n' "$dev" "$type"
+    smartctl -n standby -i -A -j -d "$type" "$dev" 2>&1 < /dev/null
 done
 exit 0
 `;
 
 type SmartAttribute = { id?: number; raw?: { value?: number } };
+type SmartMessage = { string?: string; severity?: string };
 type SmartReport = {
     model_name?: string;
     serial_number?: string;
     temperature?: { current?: number };
     ata_smart_attributes?: { table?: SmartAttribute[] };
     nvme_smart_health_information_log?: { temperature?: number };
+    smartctl?: { messages?: SmartMessage[] };
 };
 
 /*
@@ -84,22 +125,66 @@ export const smartChipName = (device: string, type: string): string => {
     return SMART_CHIP_PREFIX + clean(device) + (/^(auto|sat|scsi|ata|nvme)$/.test(type) ? "" : `-${clean(type)}`);
 };
 
-// parse the output of DISKS_SCRIPT into one chip per drive whose temperature is known
-export const parseDisks = (output: string): SensorData => {
+const disksSource = (): string => _("Disks");
+
+/*
+ * Why smartctl gave no temperature for a drive: asleep (smartctl -n standby
+ * stopped before reading it), smartctl's errors, or no temperature at all
+ * (e.g. a virtual or RAID volume).
+ */
+export const smartIssue = (report: SmartReport): string => {
+    const messages = (report.smartctl?.messages ?? []).map(m => m.string?.trim() ?? "").filter(Boolean);
+    const mode = messages.map(m => /^Device is in (.+?) mode/.exec(m)?.[1]).find(Boolean);
+    if (mode)
+        return cockpit.format(_("Asleep ($0): not read, so as not to wake it up."), mode);
+    const errors = (report.smartctl?.messages ?? []).filter(m => m.severity === "error" && m.string?.trim());
+    if (errors.length > 0)
+        return errors.map(m => m.string?.trim()).join(" ");
+    return _("smartctl reports no temperature for this drive.");
+};
+
+// parse the output of DISKS_SCRIPT into one chip per drive whose temperature is known, and why the others have none
+export const parseDisks = (output: string): SourceReading => {
     const data: SensorData = Object.create(null);
+    const issues: SourceIssue[] = [];
+    const noSmartctl: string[] = [];
 
     for (const record of output.split(RECORD).slice(1)) {
         const newline = record.indexOf("\n");
-        const [device, type = "auto"] = record.slice(0, newline === -1 ? undefined : newline).split("\t");
+        const [kind, device, type = "auto"] = record.slice(0, newline === -1 ? undefined : newline).split("\t");
+        const body = newline === -1 ? "" : record.slice(newline + 1).trim();
+
+        if (kind === "nosmartctl") {
+            if (device)
+                noSmartctl.push(device);
+            continue;
+        }
+        if (kind === "scanfailed") {
+            issues.push({ source: disksSource(), reason: cockpit.format(_("smartctl --scan failed: $0"), body) });
+            continue;
+        }
+        if (kind !== "drive" || !device)
+            continue;
+
+        const source = cockpit.format(_("Disk $0"), device);
         let report: SmartReport;
         try {
-            report = JSON.parse(record.slice(newline + 1));
+            report = JSON.parse(body);
         } catch {
-            continue; // a drive in standby, or an old smartctl without JSON
+            const firstLine = body.split("\n")[0].trim();
+            issues.push({
+                source,
+                reason: firstLine
+                    ? cockpit.format(_("smartctl gave no JSON output (smartmontools 7.0 or later is needed): $0"), firstLine)
+                    : _("smartctl gave no output."),
+            });
+            continue;
         }
         const temperature = smartTemperature(report);
-        if (!device || temperature === undefined)
+        if (temperature === undefined) {
+            issues.push({ source, reason: smartIssue(report) });
             continue;
+        }
 
         const chip: SensorChipGroup = Object.create(null);
         const model = report.model_name?.trim();
@@ -109,11 +194,19 @@ export const parseDisks = (output: string): SensorData => {
         data[smartChipName(device, type)] = chip;
     }
 
-    return data;
+    if (noSmartctl.length > 0) {
+        issues.push({
+            source: disksSource(),
+            reason: cockpit.format(_("smartctl (smartmontools) is not installed, and these drives have no hwmon sensor (drivetemp): $0"),
+                                   noSmartctl.join(", ")),
+        });
+    }
+
+    return sourceReading(data, issues);
 };
 
 // the drives as last read, the time of that reading, and whether a reading is running
-let cache: SensorData = {};
+let cache: SourceReading = sourceReading();
 let lastRead = 0;
 let reading = false;
 
@@ -122,9 +215,9 @@ const refreshDisks = (): void => {
     if (reading || Date.now() - lastRead < DISK_INTERVAL)
         return;
     reading = true;
-    cockpit.spawn(["sh", "-c", DISKS_SCRIPT], { err: "ignore", superuser: "try" })
+    cockpit.spawn(["sh", "-c", DISKS_SCRIPT], { err: "message", superuser: "try" })
             .then((output: string) => { cache = parseDisks(output) })
-            .catch(() => { cache = {} })
+            .catch((err: unknown) => { cache = sourceReading({}, [{ source: disksSource(), reason: errorMessage(err) }]) })
             .finally(() => {
                 lastRead = Date.now();
                 reading = false;
@@ -132,7 +225,7 @@ const refreshDisks = (): void => {
 };
 
 // the drives as last read; starts a new reading when that one is old
-export const readDisks = (): SensorData => {
+export const readDisks = (): SourceReading => {
     refreshDisks();
     return cache;
 };

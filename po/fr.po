@@ -704,3 +704,75 @@ msgstr ""
 "processeur, la vitesse des ventilateurs et les tensions. Utile pour "
 "diagnostiquer les problèmes thermiques, vérifier l'état du système et suivre"
 " le comportement du matériel dans le temps."
+
+#: src/nvidia.ts
+msgid "NVIDIA GPUs"
+msgstr "Cartes graphiques NVIDIA"
+
+#: src/cpufreq.ts
+msgid "The kernel has no cpufreq driver for this CPU (usual in a virtual machine)."
+msgstr ""
+"Le noyau n'a pas de pilote cpufreq pour ce processeur (habituel dans une "
+"machine virtuelle)."
+
+#: src/cpufreq.ts
+msgid "The frequency of these CPUs could not be read: $0"
+msgstr "La fréquence de ces processeurs n'a pas pu être lue : $0"
+
+#: src/powercap.ts
+msgid "The kernel exports no RAPL energy counter (usual in a virtual machine)."
+msgstr ""
+"Le noyau n'expose aucun compteur d'énergie RAPL (habituel dans une machine "
+"virtuelle)."
+
+#: src/powercap.ts
+msgid ""
+"Administrative access is needed: the RAPL energy counters ($0) are only "
+"readable by root since Linux 5.10."
+msgstr ""
+"L'accès administrateur est nécessaire : depuis Linux 5.10, seul root peut "
+"lire les compteurs d'énergie RAPL ($0)."
+
+#: src/disks.ts
+msgid "Disks"
+msgstr "Disques"
+
+#: src/disks.ts
+msgid "Disk $0"
+msgstr "Disque $0"
+
+#: src/disks.ts
+msgid "Asleep ($0): not read, so as not to wake it up."
+msgstr "En veille ($0) : non lu, pour ne pas le réveiller."
+
+#: src/disks.ts
+msgid "smartctl reports no temperature for this drive."
+msgstr "smartctl ne donne aucune température pour ce disque."
+
+#: src/disks.ts
+msgid "smartctl --scan failed: $0"
+msgstr "smartctl --scan a échoué : $0"
+
+#: src/disks.ts
+msgid "smartctl gave no JSON output (smartmontools 7.0 or later is needed): $0"
+msgstr ""
+"smartctl n'a pas produit de JSON (smartmontools 7.0 ou plus récent est "
+"nécessaire) : $0"
+
+#: src/disks.ts
+msgid "smartctl gave no output."
+msgstr "smartctl n'a rien produit."
+
+#: src/disks.ts
+msgid ""
+"smartctl (smartmontools) is not installed, and these drives have no hwmon "
+"sensor (drivetemp): $0"
+msgstr ""
+"smartctl (smartmontools) n'est pas installé, et ces disques n'ont pas de "
+"capteur hwmon (drivetemp) : $0"
+
+#: src/SourceIssues.tsx
+msgid "$0 sensor source not read"
+msgid_plural "$0 sensor sources not read"
+msgstr[0] "$0 source de capteurs non lue"
+msgstr[1] "$0 sources de capteurs non lues"
