@@ -36,8 +36,9 @@ found=
 for f in "$sys"/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq; do
     [ -e "$f" ] || continue
     found=1
+    # read sets khz even for a file without a final newline, where it fails
     khz=
-    read -r khz < "$f" || khz=
+    read -r khz < "$f"
     printf '%s:%s\n' "$f" "$khz"
 done
 [ -n "$found" ] || echo none

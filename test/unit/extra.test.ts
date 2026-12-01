@@ -111,11 +111,12 @@ QUnit.module("powercap", () => {
             "class/powercap/intel-rapl:0/max_energy_range_uj": "262143328850\n",
             "class/powercap/intel-rapl:0:0/name": "core\n",
             "class/powercap/intel-rapl:0:0/energy_uj": "", // as if unreadable
+            "class/powercap/intel-rapl:1/energy_uj": "5\n", // no name: labelled by its id
             "class/powercap/intel-rapl-mmio:0/name": "package-0\n",
         });
         try {
             assert.equal(runScript(POWERCAP_SCRIPT, { SYSFS: root }),
-                         "intel-rapl:0\tpackage-0\t123456\t262143328850\nintel-rapl:0:0\t\tunreadable\n");
+                         "intel-rapl:0\tpackage-0\t123456\t262143328850\nintel-rapl:0:0\t\tunreadable\nintel-rapl:1\tintel-rapl:1\t5\t\n");
             assert.equal(runScript(POWERCAP_SCRIPT, { SYSFS: path.join(root, "missing") }), "none\n", "no powercap at all");
             fs.mkdirSync(path.join(root, "empty/class/powercap"), { recursive: true });
             assert.equal(runScript(POWERCAP_SCRIPT, { SYSFS: path.join(root, "empty") }), "none\n", "no RAPL zone");
@@ -155,11 +156,12 @@ QUnit.module("cpufreq", () => {
             "devices/system/cpu/cpu0/cpufreq/scaling_cur_freq": "4600000\n",
             "devices/system/cpu/cpu1/cpufreq/scaling_cur_freq": "", // as if unreadable
             "devices/system/cpu/cpu2/": "", // offline, no cpufreq directory
+            "devices/system/cpu/cpu3/cpufreq/scaling_cur_freq": "1200000", // no final newline
             "devices/system/cpu/cpufreq/": "", // the policies, not a CPU
         });
         try {
             const cpu = (n: number) => path.join(root, `devices/system/cpu/cpu${n}/cpufreq/scaling_cur_freq`);
-            assert.equal(runScript(CPUFREQ_SCRIPT, { SYSFS: root }), `${cpu(0)}:4600000\n${cpu(1)}:\n`);
+            assert.equal(runScript(CPUFREQ_SCRIPT, { SYSFS: root }), `${cpu(0)}:4600000\n${cpu(1)}:\n${cpu(3)}:1200000\n`);
             assert.equal(runScript(CPUFREQ_SCRIPT, { SYSFS: path.join(root, "missing") }), "none\n");
         } finally {
             fs.rmSync(root, { recursive: true, force: true });

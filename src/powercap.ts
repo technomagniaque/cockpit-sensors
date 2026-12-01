@@ -23,7 +23,8 @@ export const POWERCAP_CHIP = "powercap-rapl";
 export const isPowercapChip = (chipName: string): boolean => chipName === POWERCAP_CHIP;
 
 /*
- * One line per RAPL zone: id, name, energy counter and its range, in µJ;
+ * One line per RAPL zone: id, name (the id without one), energy counter and
+ * its range, in µJ;
  * "<id>\t\tunreadable" for a zone whose counter cannot be read, and "none"
  * without any RAPL zone (e.g. in most virtual machines). energy_uj is only
  * readable by root since Linux 5.10 (CVE-2020-8694, the PLATYPUS attack),
@@ -48,7 +49,9 @@ for id in intel-rapl:* amd-rapl:*; do
         continue
     fi
     name=
-    read -r name < "$zone/name"
+    [ -r "$zone/name" ] && read -r name < "$zone/name"
+    # a zone without a name keeps its id as label rather than disappearing
+    [ -n "$name" ] || name=$id
     range=
     [ -r "$zone/max_energy_range_uj" ] && read -r range < "$zone/max_energy_range_uj"
     printf '%s\t%s\t%s\t%s\n' "$id" "$name" "$energy" "$range"
