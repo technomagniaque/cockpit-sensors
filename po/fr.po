@@ -733,6 +733,10 @@ msgstr ""
 "L'accès administrateur est nécessaire : depuis Linux 5.10, seul root peut "
 "lire les compteurs d'énergie RAPL ($0)."
 
+#: src/Overview.tsx
+msgid "CPU packages: $0"
+msgstr "Processeurs (packages) : $0"
+
 #: src/disks.ts
 msgid "Disks"
 msgstr "Disques"

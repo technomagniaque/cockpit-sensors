@@ -8,7 +8,7 @@ import path from "node:path";
 import { CPUFREQ_SCRIPT, parseCpufreq } from "../../src/cpufreq";
 import { DISKS_SCRIPT, parseDisks, smartChipName, smartIssue, smartTemperature } from "../../src/disks";
 import { historyMetric } from "../../src/history";
-import { POWERCAP_SCRIPT, parsePowercap, powercapChip, powercapIssues, raplWatts, unreadableZones } from "../../src/powercap";
+import { POWERCAP_SCRIPT, parsePowercap, powercapChip, powercapIssues, raplPackagesPower, raplWatts, unreadableZones } from "../../src/powercap";
 import type { RaplSample } from "../../src/powercap";
 import { chipDisplayName, extractSensorGroup, formatSensorValue, getReading } from "../../src/sensors";
 import { errorMessage } from "../../src/sources";
@@ -89,6 +89,18 @@ QUnit.module("powercap", () => {
         assert.deepEqual(Object.keys(extractSensorGroup(chip, "power")), ["package-0", "package-0 core", "package-1"]);
         assert.equal(chipDisplayName("powercap-rapl"), "CPU power (RAPL)");
         assert.equal(historyMetric("powercap-rapl", chip, "package-0", "power"), null, "no history");
+    });
+
+    QUnit.test("raplPackagesPower", assert => {
+        const rows = [
+            { label: "package-0", reading: 30 },
+            { label: "package-0 core", reading: 20 },
+            { label: "package-0 uncore", reading: 2 },
+            { label: "package-1", reading: 25 },
+            { label: "psys", reading: 70 },
+        ];
+        assert.equal(raplPackagesPower(rows), 55, "nested zones are not counted twice");
+        assert.equal(raplPackagesPower([{ label: "psys", reading: 70 }]), undefined, "no package zone");
     });
 
     QUnit.test("POWERCAP_SCRIPT", assert => {

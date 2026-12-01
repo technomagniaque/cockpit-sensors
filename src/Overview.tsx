@@ -12,6 +12,7 @@ import { SearchIcon } from "@patternfly/react-icons/dist/esm/icons/search-icon.j
 import cockpit from "cockpit";
 import React from "react";
 
+import { isPowercapChip, raplPackagesPower } from "./powercap";
 import { extractSensorGroup, formatDisplayValue, formatReasons, getReading, sensorCategories, toDisplayValue, worstLevel } from "./sensors";
 import type { SensorCategory, SensorChipGroup, SensorData, SensorStatus } from "./sensors";
 import { StatusIcon } from "./StatusIcon";
@@ -22,6 +23,8 @@ import type { SensorView } from "./view";
 const _ = cockpit.gettext;
 
 type SensorEntry = {
+    // the sensor's label, as its chip names it
+    label: string;
     name: string;
     category: SensorCategory;
     reading: number | undefined;
@@ -41,6 +44,7 @@ const chipSensors = (view: SensorView, chipName: string, chip: SensorChipGroup):
                 .map(([label, values]) => {
                     const key = sensorKey(chipName, label);
                     return {
+                        label,
                         name: view.aliases[key] || label,
                         category,
                         reading: getReading(values),
@@ -50,7 +54,7 @@ const chipSensors = (view: SensorView, chipName: string, chip: SensorChipGroup):
                 }));
 
 // one line describing all sensors of a category of a chip
-const categorySummary = (view: SensorView, category: SensorCategory, sensors: SensorEntry[]): string => {
+const categorySummary = (view: SensorView, chipName: string, category: SensorCategory, sensors: SensorEntry[]): string => {
     const format = (value: number) => formatDisplayValue(category.key, toDisplayValue(category.key, value, view.fahrenheit), view.fahrenheit);
     const withReading = sensors.filter((s): s is SensorEntry & { reading: number } => typeof s.reading === "number");
 
@@ -73,6 +77,15 @@ const categorySummary = (view: SensorView, category: SensorCategory, sensors: Se
             ? format(running[0])
             : `${format(Math.min(...running))} – ${format(Math.max(...running))}`;
         return cockpit.format(cockpit.ngettext("$0 running: $1", "$0 running: $1", running.length), running.length, range);
+    }
+    // the RAPL zones nest (a package contains its core and uncore, psys contains the
+    // packages), so only the packages add up to the power of the CPUs
+    if (category.key === "power" && isPowercapChip(chipName)) {
+        const total = raplPackagesPower(withReading);
+        if (total !== undefined)
+            return cockpit.format(_("CPU packages: $0"), format(total));
+        const readings = withReading.map(s => s.reading);
+        return `${format(Math.min(...readings))} – ${format(Math.max(...readings))}`;
     }
     if (category.key === "power" || category.key === "energy")
         return cockpit.format(_("Total: $0"), format(withReading.reduce((sum, s) => sum + s.reading, 0)));
@@ -118,7 +131,7 @@ const ChipCard = ({ chipName, displayName, sensors, onSelect }: {
                         return (
                             <DescriptionListGroup key={category.key}>
                                 <DescriptionListTerm icon={<category.icon />}>{category.label}</DescriptionListTerm>
-                                <DescriptionListDescription>{categorySummary(view, category, inCategory)}</DescriptionListDescription>
+                                <DescriptionListDescription>{categorySummary(view, chipName, category, inCategory)}</DescriptionListDescription>
                             </DescriptionListGroup>
                         );
                     })}

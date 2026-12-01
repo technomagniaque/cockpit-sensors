@@ -106,6 +106,18 @@ const zoneLabel = (zone: RaplZone, zones: RaplZone[]): string => {
 };
 
 /*
+ * The power of the CPUs from the rows of the RAPL chip: the sum of the
+ * package zones ("package-0", "package-1"), as the zones nest (a package
+ * contains its core and uncore zones, psys contains the packages) and the
+ * sum of all rows would count the same energy several times; undefined
+ * without package zone.
+ */
+export const raplPackagesPower = (rows: { label: string; reading: number }[]): number | undefined => {
+    const packages = rows.filter(row => /^package-\d+$/.test(row.label));
+    return packages.length > 0 ? packages.reduce((sum, row) => sum + row.reading, 0) : undefined;
+};
+
+/*
  * The chip of the RAPL zones, from two successive readings, with each zone's
  * average power since the previous reading as "power1_average" (like the
  * power meters of lm-sensors).
