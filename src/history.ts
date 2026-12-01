@@ -9,7 +9,10 @@
 
 import cockpit from "cockpit";
 
+import { isCpufreqChip } from "./cpufreq";
+import { isSmartChip } from "./disks";
 import { isNvidiaChip } from "./nvidia";
+import { isPowercapChip } from "./powercap";
 import type { SensorChipGroup } from "./sensors";
 
 export type HistoryStatus =
@@ -130,9 +133,13 @@ awk -F', *' '
 /*
  * The recorded series of a sensor row, or null when it has none: the lm-sensors
  * sensors with an *_input sub-feature, which pmdalmsensors exports, and the
- * temperature, fan and power of the NVIDIA GPUs.
+ * temperature, fan and power of the NVIDIA GPUs. The CPU power, CPU
+ * frequencies and smartctl drives have no history.
  */
 export const historyMetric = (chipName: string, chip: SensorChipGroup, label: string, categoryKey: string): HistoryMetric | null => {
+    // read by this page itself (RAPL, cpufreq, smartctl), not recorded by PCP
+    if (isPowercapChip(chipName) || isCpufreqChip(chipName) || isSmartChip(chipName))
+        return null;
     if (isNvidiaChip(chipName)) {
         const metric = NVIDIA_METRICS[categoryKey];
         if (!metric || typeof chip.Index !== "string")

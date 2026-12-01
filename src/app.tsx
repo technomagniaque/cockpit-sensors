@@ -32,7 +32,10 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { enableHistory, getHistoryStatus, needsCockpitPcp, pcpPackages } from "./history";
 import type { HistoryStatus } from "./history";
+import { readCpufreq } from "./cpufreq";
+import { readDisks } from "./disks";
 import { isNvidiaChip, readNvidiaGpus } from "./nvidia";
+import { readPowercap } from "./powercap";
 import { page_status } from "notifications";
 
 import { Overview } from "./Overview";
@@ -210,16 +213,23 @@ const Application = () => {
     // whether nvidia-smi is installed; stop calling it once it is known not to be
     const nvidiaSmi = useRef<boolean>(true);
 
-    // add the NVIDIA GPUs, which lm-sensors does not see on the proprietary driver
-    const withNvidiaGpus = async (data: SensorData): Promise<SensorData> => {
+    // the NVIDIA GPUs, which lm-sensors does not see on the proprietary driver
+    const readGpus = async (): Promise<SensorData> => {
         if (!nvidiaSmi.current)
-            return data;
+            return {};
         const gpus = await readNvidiaGpus();
         if (gpus === null) {
             nvidiaSmi.current = false;
-            return data;
+            return {};
         }
-        return { ...data, ...gpus };
+        return gpus;
+    };
+
+    // add the chips that lm-sensors does not see: NVIDIA GPUs, CPU power (RAPL),
+    // CPU frequencies and the drives read with smartctl
+    const withExtraChips = async (data: SensorData): Promise<SensorData> => {
+        const [gpus, power, frequencies] = await Promise.all([readGpus(), readPowercap(), readCpufreq()]);
+        return { ...data, ...gpus, ...power, ...frequencies, ...readDisks() };
     };
 
     const showPollingError = (msg: string) => {
@@ -251,7 +261,7 @@ const Application = () => {
                 .spawn(["sensors", json ? "-j" : "-u"], { err: "message", superuser: "try" })
                 .then((output: string) => {
                     if (!json)
-                        return withNvidiaGpus(parseSensorsRaw(output)).then(receiveData);
+                        return withExtraChips(parseSensorsRaw(output)).then(receiveData);
                     let data: SensorData;
                     try {
                         data = JSON.parse(output);
@@ -260,7 +270,7 @@ const Application = () => {
                         jsonSupported.current = false;
                         return;
                     }
-                    return withNvidiaGpus(data).then(receiveData);
+                    return withExtraChips(data).then(receiveData);
                 })
                 .catch((err: { message: string, problem?: string }) => {
                     if (err.problem === "not-found" || err.message === "not-found") {
@@ -272,7 +282,7 @@ const Application = () => {
                         return;
                     }
                     if (isNoSensorsError(err.message))
-                        return withNvidiaGpus({}).then(receiveData);
+                        return withExtraChips({}).then(receiveData);
                     if (json && err.message.includes("invalid option")) {
                         jsonSupported.current = false;
                         return;

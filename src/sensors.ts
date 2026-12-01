@@ -10,6 +10,7 @@ import { ChargingStationIcon } from "@patternfly/react-icons/dist/esm/icons/char
 import { FanIcon } from "@patternfly/react-icons/dist/esm/icons/fan-icon.js";
 import { PlugIcon } from "@patternfly/react-icons/dist/esm/icons/plug-icon.js";
 import { ShieldAltIcon } from "@patternfly/react-icons/dist/esm/icons/shield-alt-icon.js";
+import { TachometerAltIcon } from "@patternfly/react-icons/dist/esm/icons/tachometer-alt-icon.js";
 import { ThermometerHalfIcon } from "@patternfly/react-icons/dist/esm/icons/thermometer-half-icon.js";
 import { TintIcon } from "@patternfly/react-icons/dist/esm/icons/tint-icon.js";
 import cockpit from "cockpit";
@@ -41,6 +42,8 @@ export const sensorCategories: SensorCategory[] = [
     { key: "energy", label: _("Energy"), icon: BatteryFullIcon },
     { key: "humidity", label: _("Humidity"), icon: TintIcon },
     { key: "intrusion", label: _("Chassis intrusion"), icon: ShieldAltIcon },
+    // CPU frequencies in MHz; libsensors has none, they come from cpufreq (see cpufreq.ts)
+    { key: "freq", label: _("Frequencies"), icon: TachometerAltIcon },
 ];
 
 // Sub-features that are flags/enums rather than measurements (e.g. temp1_crit_alarm, temp1_type)
@@ -141,6 +144,7 @@ export const unitLabel = (categoryKey: string, fahrenheit: boolean): string => {
     case "curr": return "A";
     case "energy": return "J";
     case "humidity": return "%";
+    case "freq": return "MHz";
     default: return "";
     }
 };
@@ -164,6 +168,8 @@ export const formatDisplayValue = (categoryKey: string, value: number, fahrenhei
         return `${value.toFixed(1)} J`;
     case "humidity":
         return `${value.toFixed(1)} %`;
+    case "freq":
+        return `${value.toFixed(0)} MHz`;
     default:
         return String(value);
     }
@@ -344,7 +350,9 @@ const chipDrivers: [RegExp, () => string][] = [
     [/^(cpu_thermal|cpu-thermal|soc_thermal)$/, () => _("CPU")],
     [/^(amdgpu|radeon|nouveau|i915|xe|nvidia)$/, () => _("GPU")],
     [/^nvme$/, () => _("NVMe drive")],
-    [/^drivetemp$/, () => _("Disk")],
+    [/^(drivetemp|smart)$/, () => _("Disk")],
+    [/^powercap$/, () => _("CPU power (RAPL)")],
+    [/^cpufreq$/, () => _("CPU frequency")],
     [/^(acpitz|thermal_zone\d*)$/, () => _("ACPI thermal zone")],
     [/^(nct\d+\w*|it\d+\w*|w83\w+|f71\w+|asus\w*|asus_ec|sch\d+\w*|dme1737)$/, () => _("Motherboard")],
     [/^(pch_\w+)$/, () => _("Chipset")],
