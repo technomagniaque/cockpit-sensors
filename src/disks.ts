@@ -40,8 +40,9 @@ const RECORD = "\x1e";
  *    status is a bit mask that is not 0 for many harmless conditions (a drive
  *    in standby, an old error in its log), so it is ignored here and the
  *    reasons are read from its JSON instead
- *  - "nosmartctl\t<device>" for each drive without hwmon sensor when smartctl
- *    is not installed (removable and QEMU drives aside, which have none)
+ *  - "nosmartctl\t<device>" for each SATA/SAS drive and NVMe controller
+ *    without hwmon sensor when smartctl is not installed (removable and QEMU
+ *    drives aside, which have none)
  *  - "scanfailed", followed by the output of `smartctl --scan`
  *
  * `smartctl --scan` names every /dev/sd* drive "scsi", before it tells SATA
@@ -50,6 +51,9 @@ const RECORD = "\x1e";
  * them apart with an INQUIRY, which does not spin a drive up, before
  * smartctl checks the power mode. SYSFS is only set by the tests.
  */
+// the shell's "${<variable>##*/}" (a basename without a process), which a template literal cannot spell
+const basename = (variable: string): string => "${" + variable + "##*/}";
+
 export const DISKS_SCRIPT = String.raw`
 sys=/sys
 [ -z "$SYSFS" ] || sys=$SYSFS
@@ -60,16 +64,25 @@ covered() {
     return 1
 }
 if ! command -v smartctl >/dev/null 2>&1; then
-    cd "$sys/block" || exit 0
-    for block in sd* nvme*; do
+    for block in "$sys"/block/sd*; do
         [ -e "$block" ] || continue
-        covered "$block"/device/hwmon* "$block"/device/device/hwmon/hwmon* && continue
+        covered "$block"/device/hwmon/hwmon* && continue
         removable=0
         [ -r "$block/removable" ] && read -r removable < "$block/removable"
         vendor=
         [ -r "$block/device/vendor" ] && read -r vendor < "$block/device/vendor"
         [ "$removable" = 1 ] || [ "$vendor" = QEMU ] && continue
-        printf '\036nosmartctl\t/dev/%s\n' "$block"
+        printf '\036nosmartctl\t/dev/%s\n' "${basename("block")}"
+    done
+    # the NVMe controllers, whose hwmon sensor is not under their namespaces
+    # (nvme0n1) when the kernel's native NVMe multipath is on
+    for ctrl in "$sys"/class/nvme/nvme*; do
+        [ -e "$ctrl" ] || continue
+        covered "$ctrl"/hwmon* "$ctrl"/device/hwmon/hwmon* && continue
+        model=
+        [ -r "$ctrl/model" ] && read -r model < "$ctrl/model"
+        case $model in QEMU*) continue ;; esac
+        printf '\036nosmartctl\t/dev/%s\n' "${basename("ctrl")}"
     done
     exit 0
 fi
@@ -81,7 +94,7 @@ printf '%s\n' "$scan" | while read -r dev opt type rest; do
     case $dev in /dev/*) ;; *) continue ;; esac
     [ "$opt" = "-d" ] || type=auto
     [ "$type" = scsi ] && type=auto
-    name=$(basename "$dev")
+    name=${basename("dev")}
     covered "$sys/class/block/$name"/device/hwmon/hwmon* "$sys/class/nvme/$name"/hwmon* \
         "$sys/class/nvme/$name"/device/hwmon/hwmon* && continue
     printf '\036drive\t%s\t%s\n' "$dev" "$type"

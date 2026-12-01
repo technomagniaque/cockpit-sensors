@@ -236,8 +236,10 @@ QUnit.module("disks", () => {
             "block/sdc/removable": "1\n", // a card reader
             "block/sdd/removable": "0\n",
             "block/sdd/device/vendor": "QEMU    \n", // a virtual disk
-            "block/nvme0n1/device/hwmon2/name": "nvme\n",
-            "block/nvme1n1/removable": "0\n",
+            // nvme1: without hwmon sensor; nvme2: a virtual one
+            "class/nvme/nvme1/model": "Samsung SSD 980\n",
+            "class/nvme/nvme2/model": "QEMU NVMe Ctrl\n",
+            "block/nvme0n1/removable": "0\n", // namespaces are not listed, their controllers are
         });
         const bin = fs.mkdtempSync(path.join(os.tmpdir(), "sensors-bin-"));
         const log = path.join(bin, "calls");
@@ -269,7 +271,7 @@ QUnit.module("disks", () => {
             // without smartctl: the drives without a hwmon sensor, but not removable or virtual ones
             fs.renameSync(smartctl, `${smartctl}.off`);
             const missing = runScript(DISKS_SCRIPT, { SYSFS: root, PATH: `${bin}:/usr/bin:/bin` });
-            assert.equal(missing, "\x1enosmartctl\t/dev/sda\n\x1enosmartctl\t/dev/nvme1n1\n");
+            assert.equal(missing, "\x1enosmartctl\t/dev/sda\n\x1enosmartctl\t/dev/nvme1\n");
         } finally {
             fs.rmSync(root, { recursive: true, force: true });
             fs.rmSync(bin, { recursive: true, force: true });
