@@ -27,6 +27,8 @@ BuildRequires: nodejs-esbuild
 
 Requires: cockpit-bridge
 Requires: lm_sensors
+# temperatures of the drives without hwmon sensor
+Suggests: smartmontools
 
 %{NPM_PROVIDES}
 

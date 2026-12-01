@@ -10,6 +10,7 @@ sha256sums=('SKIP')
 
 package() {
   depends=(cockpit lm_sensors)
+  optdepends=('smartmontools: temperatures of the drives without hwmon sensor')
   cd $pkgname
   make DESTDIR="$pkgdir" install PREFIX=/usr
 }

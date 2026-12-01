@@ -13,6 +13,13 @@ and keeps their history with [Performance Co-Pilot (PCP)](https://pcp.io/).
   and the sensors that need attention
 - One tab per sensor chip, named after its driver (CPU, GPU, NVMe drive, Motherboard, ...),
   grouped into temperatures, fans, voltages, power, currents, energy, humidity and chassis intrusion
+- Sensors that lm-sensors does not see, each as one more chip (without PCP history): NVIDIA GPUs on
+  the proprietary driver (`nvidia-smi`), CPU power from the RAPL energy counters (administrative
+  access needed, as they are only readable by root since Linux 5.10), the frequency of each CPU
+  (cpufreq), and the temperature of the drives that have no hwmon sensor, read with `smartctl`
+  (smartmontools 7.0 or later, optional) at most once a minute, without waking sleeping drives.
+  When one of these sources gives nothing, a folded list under the overview tells why
+  (no driver, no administrative access, drive asleep, smartctl missing, ...)
 - **Alerts**: a status for every sensor (Normal, Warning, Critical) from its limits and the alarm flags of
   the chip, with the reason and the exceeded limit; tabs and Cockpit's menu show when a sensor is in
   trouble, and alerts of a sensor can be ignored (see [Alerts](#alerts))

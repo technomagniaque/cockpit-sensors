@@ -4,6 +4,7 @@ Section: admin
 Priority: optional
 Architecture: all
 Depends: cockpit-bridge, lm-sensors
+Suggests: smartmontools
 Maintainer: ocristopfer <ocristopfer@gmail.com>
 Homepage: https://github.com/ocristopfer/cockpit-sensors
 Description: Cockpit module that displays all data reported by lm-sensors
